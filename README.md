@@ -8,7 +8,8 @@
 
 WaveDromGen lets you draw timing diagrams visually, edit the underlying WaveJSON at the same time, and keep both views in sync. The waveform renderer uses WaveDrom's own skin geometry, so exported diagrams look like the diagrams produced by [WaveDrom](https://wavedrom.com) while every cell remains interactive.
 
-> 中文说明：[README_cn.md](README_cn.md)
+> 中文说明：[README_cn.md](README_cn.md)<br>
+> Maintainer handover notes: [HANDOFF.md](HANDOFF.md)
 
 ---
 

@@ -8,7 +8,8 @@
 
 WaveDromGen 让你既能像 WaveDrom 一样写 WaveJSON，也能像绘图工具一样直接点击、框选和拖动波形。波形渲染使用 WaveDrom 官方皮肤几何与符号，导出的图与 WaveDrom 一致，同时每个单元格都可以交互编辑。
 
-> English documentation: [README.md](README.md)
+> English documentation: [README.md](README.md)<br>
+> 项目交接文档：[HANDOFF.md](HANDOFF.md)
 
 ---
 
