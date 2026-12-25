@@ -52,6 +52,12 @@ from .dialogs import (
 )
 from .editor import JsonPanel
 from .icons import has_icon, make_icon
+from .image_meta import (
+    embed_wavejson_in_png_image,
+    embed_wavejson_in_svg_file,
+    extract_wavejson_from_image,
+    is_image_path,
+)
 from .layout import DiagramLayout
 from .model import DocumentError, Selection, WaveDocument
 from .renderer import CanvasColors, PaintState, WaveRenderer, pixmap_for_document
@@ -136,6 +142,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(QIcon(str(APP_ICON)))
         self.setMinimumSize(920, 560)
+        self.setAcceptDrops(True)
         self._create_actions()
         self._create_ui()
         self._create_menus()
@@ -368,6 +375,7 @@ class MainWindow(QMainWindow):
         self.tab_bar.setElideMode(Qt.ElideRight)
         self.tab_bar.currentChanged.connect(self._on_tab_changed)
         self.tab_bar.tabCloseRequested.connect(self._close_tab)
+        self.tab_bar.tabMoved.connect(self._on_tab_moved)
         self.tab_bar.setVisible(False)
         outer_layout.addWidget(self.tab_bar)
         outer_layout.addWidget(central, 1)
@@ -628,6 +636,7 @@ class MainWindow(QMainWindow):
         file_menu = menubar.addMenu(self._menu_title("File"))
         add(file_menu, "new")
         add(file_menu, "open")
+        add(file_menu, "import_image")
         self.recent_menu = QMenu(self._tr("Open Recent", "最近打开"), self)
         self.recent_menu.aboutToShow.connect(self._populate_recent_menu)
         file_menu.addMenu(self.recent_menu)
@@ -901,6 +910,19 @@ class MainWindow(QMainWindow):
             return
         self._activate_tab(index)
 
+    def _on_tab_moved(self, from_index: int, to_index: int) -> None:
+        if not (0 <= from_index < len(self.tabs) and 0 <= to_index < len(self.tabs)):
+            return
+        tab = self.tabs.pop(from_index)
+        self.tabs.insert(to_index, tab)
+        if self._active_tab == from_index:
+            self._active_tab = to_index
+        elif from_index < self._active_tab <= to_index:
+            self._active_tab -= 1
+        elif to_index <= self._active_tab < from_index:
+            self._active_tab += 1
+        self._refresh_tab_titles()
+
     def _activate_tab(
         self, index: int, *, reset_view: bool = False, editor_text: str | None = None
     ) -> None:
@@ -1003,12 +1025,100 @@ class MainWindow(QMainWindow):
         start = self.settings.get("last_directory", "") or str(Path.home())
         path, _ = QFileDialog.getOpenFileName(
             self,
-            self._tr("Open WaveJSON", "打开 WaveJSON"),
+            self._tr("Open WaveJSON or Image", "打开 WaveJSON 或图片"),
             start,
-            self._tr("WaveJSON files (*.json *.json5);;All files (*.*)", "WaveJSON 文件 (*.json *.json5);;所有文件 (*.*)"),
+            self._tr(
+                "WaveJSON & Images (*.json *.json5 *.png *.svg);;"
+                "WaveJSON files (*.json *.json5);;"
+                "Images (*.png *.svg);;"
+                "All files (*.*)",
+                "WaveJSON 与图片 (*.json *.json5 *.png *.svg);;"
+                "WaveJSON 文件 (*.json *.json5);;"
+                "图片文件 (*.png *.svg);;"
+                "所有文件 (*.*)",
+            ),
         )
         if path:
             self.open_file(path)
+
+    def _import_image_dialog(self) -> None:
+        start = (
+            self.settings.get("export_directory", "")
+            or self.settings.get("last_directory", "")
+            or str(Path.home())
+        )
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            self._tr("Import WaveJSON from Image", "从图片导入 WaveJSON"),
+            start,
+            self._tr(
+                "Images with WaveJSON (*.png *.svg);;PNG images (*.png);;SVG images (*.svg);;All files (*.*)",
+                "含 WaveJSON 的图片 (*.png *.svg);;PNG 图片 (*.png);;SVG 图片 (*.svg);;所有文件 (*.*)",
+            ),
+        )
+        if path:
+            self.import_image(path)
+
+    def import_image(self, path: str) -> bool:
+        """Load WaveJSON embedded in a PNG or SVG image into an untitled tab."""
+        try:
+            text = extract_wavejson_from_image(path)
+        except OSError as exc:
+            QMessageBox.critical(self, self._tr("Import failed", "导入失败"), str(exc))
+            return False
+        if not text or not text.strip():
+            QMessageBox.warning(
+                self,
+                self._tr("No WaveJSON metadata", "未找到 WaveJSON 附加信息"),
+                self._tr(
+                    f'"{Path(path).name}" does not contain embedded WaveJSON metadata.',
+                    f'“{Path(path).name}”中不包含嵌入的 WaveJSON 附加信息。',
+                ),
+            )
+            return False
+        doc = WaveDocument(auto_extend_clocks=bool(self.settings.get("auto_extend_clocks", True)))
+        try:
+            doc.load_json_text(text, source="")
+        except DocumentError as exc:
+            location = ""
+            if exc.line:
+                location = self._tr(f"Line {exc.line}, column {exc.column}: ", f"第 {exc.line} 行，第 {exc.column} 列：")
+            QMessageBox.critical(
+                self,
+                self._tr("Invalid embedded JSON", "图片中的 JSON 无效"),
+                location + str(exc),
+            )
+            return False
+        # Keep the imported diagram untitled so Ctrl+S never overwrites the image.
+        doc.path = None
+        if (
+            self._current_tab() is not None
+            and not self.doc.path
+            and self._is_default_document()
+        ):
+            tab = self.tabs[self._active_tab]
+            tab.doc = doc
+            tab.editor_text = ""
+            tab.selection = None
+            tab.active_cell = None
+            tab.selected_rows = []
+            self._set_document(doc, reset_view=True)
+            self._refresh_tab_titles()
+        else:
+            self._new_tab(doc, reset_view=True)
+        try:
+            self.settings.set("last_directory", str(Path(path).resolve().parent), save=True)
+        except OSError:
+            pass
+        self._sync_config_actions()
+        self._update_title()
+        self._show_status(
+            self._tr(
+                f"Imported WaveJSON from {Path(path).name}",
+                f"已从 {Path(path).name} 导入 WaveJSON",
+            )
+        )
+        return True
 
     def _find_open_tab(self, path: str) -> int | None:
         try:
@@ -1026,6 +1136,9 @@ class MainWindow(QMainWindow):
         return None
 
     def open_file(self, path: str) -> None:
+        if is_image_path(path):
+            self.import_image(path)
+            return
         existing = self._find_open_tab(path)
         if existing is not None:
             self._activate_tab(existing)
@@ -1084,7 +1197,11 @@ class MainWindow(QMainWindow):
             return False
 
     def _save_dialog(self) -> bool:
-        start = self.doc.path or str(Path(self.settings.get("last_directory", "")) or Path.home())
+        if self.doc.path:
+            start = self.doc.path
+        else:
+            directory = self.settings.get("last_directory", "") or str(Path.home())
+            start = str(Path(directory) / "waveform.json")
         if start and not start.endswith((".json", ".json5")):
             start += ".json"
         path, _ = QFileDialog.getSaveFileName(
@@ -1262,6 +1379,29 @@ class MainWindow(QMainWindow):
         self._update_actions()
         self._update_status()
 
+    def _map_rows_to_wave_indices(self, rows) -> list[int]:
+        """Map flat ``doc.rows`` indices to ``"wave"`` occurrences in JSON.
+
+        Empty ``{}`` spacer rows and node-only rows do not emit a ``"wave"``
+        key in the JSON text, so they must be skipped when indexing into
+        :meth:`CodeEditor.wave_value_ranges`.
+        """
+        wave_index_by_row: dict[int, int] = {}
+        wave_idx = 0
+        for idx, row in enumerate(self.doc.rows):
+            data = row.to_dict()
+            if "wave" in data and isinstance(data["wave"], str):
+                wave_index_by_row[idx] = wave_idx
+                wave_idx += 1
+        return [wave_index_by_row[int(r)] for r in rows if int(r) in wave_index_by_row]
+
+    def _focus_editor_wave(self, rows, start: int = -1, end: int = -1) -> None:
+        mapped = self._map_rows_to_wave_indices(rows)
+        if not mapped:
+            self.editor_panel.clear_wave_focus()
+            return
+        self.editor_panel.focus_wave(mapped, start, end)
+
     def _sync_editor_wave_focus(self) -> None:
         """Re-apply the wave-line highlight after the editor text was refreshed."""
         if self._inline_editing or self._view_mode == "wave" or not self.canvas.hasFocus():
@@ -1269,13 +1409,13 @@ class MainWindow(QMainWindow):
         selection = self.canvas.selection
         if selection is not None:
             sel = selection.normalized()
-            self.editor_panel.focus_wave(
+            self._focus_editor_wave(
                 list(range(sel.row0, sel.row1 + 1)), sel.col0, sel.col1
             )
             return
         rows = self.canvas.selected_rows()
         if rows:
-            self.editor_panel.focus_wave(rows, -1, -1)
+            self._focus_editor_wave(rows, -1, -1)
 
     def _on_selection_changed(self) -> None:
         self._update_actions()
@@ -1323,7 +1463,7 @@ class MainWindow(QMainWindow):
             return
         if isinstance(rows, int):
             rows = [rows]
-        self.editor_panel.focus_wave(rows, start, end)
+        self._focus_editor_wave(rows, start, end)
 
     def _on_canvas_edit_state(self, editing: bool) -> None:
         self._inline_editing = editing
@@ -1405,6 +1545,7 @@ class MainWindow(QMainWindow):
         handler = {
             "new": self.new_document,
             "open": self._open_dialog,
+            "import_image": self._import_image_dialog,
             "save": self.save,
             "save_as": self._save_dialog,
             "export_png": self._export_png,
@@ -1538,7 +1679,7 @@ class MainWindow(QMainWindow):
         self.canvas.selectionChanged.emit()
 
     def _after_model_edit(self, *, selection: list[int] | None = None) -> None:
-        self.canvas.refresh()
+        self.wave_view.refresh()
         if selection:
             self._select_rows(selection)
         self._sync_editor_from_doc()
@@ -1547,6 +1688,19 @@ class MainWindow(QMainWindow):
         self._update_actions()
         self._update_status()
         self.canvas.setFocus(Qt.OtherFocusReason)
+
+    def _selected_row_span(self) -> tuple[int, int] | None:
+        """Inclusive ``(first_row, last_row)`` of the current row or cell selection."""
+        row_sel = self.canvas.row_selection_rows
+        if row_sel:
+            return min(row_sel), max(row_sel)
+        if self.canvas.selection is not None:
+            sel = self.canvas.selection.normalized()
+            return sel.row0, sel.row1
+        if self.canvas.active_cell is not None:
+            r = self.canvas.active_cell[0]
+            return r, r
+        return None
 
     def _unique_signal_name(self) -> str:
         names = {row.name for row in self.doc.rows}
@@ -1558,12 +1712,11 @@ class MainWindow(QMainWindow):
         return f"signal{index}"
 
     def _insert_signal(self, where: str) -> None:
-        rows = self._selected_rows()
-        active = rows[0] if rows else len(self.doc.rows) - 1
+        span = self._selected_row_span()
         if where == "above":
-            index = max(0, active)
-        elif where == "below":
-            index = min(len(self.doc.rows), active + 1)
+            index = max(0, span[0]) if span is not None else 0
+        elif where in ("below", "end"):
+            index = min(len(self.doc.rows), span[1] + 1) if span is not None else len(self.doc.rows)
         else:
             index = len(self.doc.rows)
         name = self._unique_signal_name()
@@ -1574,8 +1727,8 @@ class MainWindow(QMainWindow):
             self.canvas.edit_name_at(new_index)
 
     def _insert_spacer(self) -> None:
-        rows = self._selected_rows()
-        index = (rows[-1] + 1) if rows else len(self.doc.rows)
+        span = self._selected_row_span()
+        index = min(len(self.doc.rows), span[1] + 1) if span is not None else len(self.doc.rows)
         new_index = self.doc.add_spacer_row(index)
         self._after_model_edit(selection=[new_index])
         self._show_status(self._tr("Inserted empty row {}", "已插入空行 {}"))
@@ -1987,6 +2140,44 @@ class MainWindow(QMainWindow):
             directory = str(Path(path).parent)
         self.settings.set("export_directory", directory, save=True)
 
+    def export_png_to(self, path: str, *, embed_json: bool | None = None) -> None:
+        """Render the current diagram to a PNG file (optionally embedding WaveJSON)."""
+        image, _ = pixmap_for_document(self.doc, zoom=2.0)
+        if embed_json is None:
+            embed_json = bool(self.settings.get("embed_json_in_image", True))
+        if embed_json:
+            embed_wavejson_in_png_image(
+                image,
+                self._json_text(),
+                software=f"{APP_NAME} {__version__}",
+            )
+        if not image.save(path, "PNG"):
+            raise OSError("could not write PNG")
+
+    def export_svg_to(self, path: str, *, embed_json: bool | None = None) -> None:
+        """Render the current diagram to an SVG file (optionally embedding WaveJSON)."""
+        skin = get_skin(self.doc.skin_name())
+        layout = DiagramLayout(self.doc, zoom=1.6, skin=skin, chrome=False, placeholder=False)
+        generator = QSvgGenerator()
+        generator.setFileName(path)
+        generator.setSize(QSize(max(1, int(layout.width)), max(1, int(layout.height))))
+        generator.setViewBox(QRectF(0, 0, layout.width, layout.height))
+        generator.setTitle("WaveDromGen")
+        generator.setDescription("WaveJSON timing diagram generated by WaveDromGen")
+        generator.setResolution(96)
+        painter = QPainter(generator)
+        painter.fillRect(QRectF(0, 0, layout.width, layout.height), skin.background)
+        WaveRenderer(self._canvas_colors()).paint(
+            painter,
+            layout,
+            PaintState(show_chrome=False, show_selection=False, focused=False),
+        )
+        painter.end()
+        if embed_json is None:
+            embed_json = bool(self.settings.get("embed_json_in_image", True))
+        if embed_json:
+            embed_wavejson_in_svg_file(path, self._json_text())
+
     def _export_png(self) -> None:
         self.canvas.commit_editing()
         self.editor_panel.flush_pending()
@@ -1998,15 +2189,22 @@ class MainWindow(QMainWindow):
             return
         if not Path(path).suffix:
             path += ".png"
+        embed = bool(self.settings.get("embed_json_in_image", True))
         try:
-            image, _ = pixmap_for_document(self.doc, zoom=2.0)
-            if not image.save(path, "PNG"):
-                raise OSError("could not write PNG")
+            self.export_png_to(path, embed_json=embed)
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, self._tr("Export failed", "导出失败"), str(exc))
             return
         self._remember_export_path(path)
-        self._show_status(self._tr(f"Exported {Path(path).name}", f"已导出 {Path(path).name}"))
+        if embed:
+            self._show_status(
+                self._tr(
+                    f"Exported {Path(path).name} (with WaveJSON metadata)",
+                    f"已导出 {Path(path).name}（已嵌入 WaveJSON）",
+                )
+            )
+        else:
+            self._show_status(self._tr(f"Exported {Path(path).name}", f"已导出 {Path(path).name}"))
 
     def _export_svg(self) -> None:
         self.canvas.commit_editing()
@@ -2019,29 +2217,22 @@ class MainWindow(QMainWindow):
             return
         if not Path(path).suffix:
             path += ".svg"
+        embed = bool(self.settings.get("embed_json_in_image", True))
         try:
-            skin = get_skin(self.doc.skin_name())
-            layout = DiagramLayout(self.doc, zoom=1.6, skin=skin, chrome=False, placeholder=False)
-            generator = QSvgGenerator()
-            generator.setFileName(path)
-            generator.setSize(QSize(max(1, int(layout.width)), max(1, int(layout.height))))
-            generator.setViewBox(QRectF(0, 0, layout.width, layout.height))
-            generator.setTitle("WaveDromGen")
-            generator.setDescription("WaveJSON timing diagram generated by WaveDromGen")
-            generator.setResolution(96)
-            painter = QPainter(generator)
-            painter.fillRect(QRectF(0, 0, layout.width, layout.height), skin.background)
-            WaveRenderer(self._canvas_colors()).paint(
-                painter,
-                layout,
-                PaintState(show_chrome=False, show_selection=False, focused=False),
-            )
-            painter.end()
+            self.export_svg_to(path, embed_json=embed)
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, self._tr("Export failed", "导出失败"), str(exc))
             return
         self._remember_export_path(path)
-        self._show_status(self._tr(f"Exported {Path(path).name}", f"已导出 {Path(path).name}"))
+        if embed:
+            self._show_status(
+                self._tr(
+                    f"Exported {Path(path).name} (with WaveJSON metadata)",
+                    f"已导出 {Path(path).name}（已嵌入 WaveJSON）",
+                )
+            )
+        else:
+            self._show_status(self._tr(f"Exported {Path(path).name}", f"已导出 {Path(path).name}"))
 
     def _copy_image(self) -> None:
         self.canvas.commit_editing()
@@ -2088,6 +2279,7 @@ class MainWindow(QMainWindow):
                 "auto_advance_cell": values["auto_advance_cell"],
                 "live_json_sync": values["live_json_sync"],
                 "link_wave_skin_to_theme": values["link_wave_skin_to_theme"],
+                "embed_json_in_image": values["embed_json_in_image"],
                 "show_shortcut_help_on_start": values["show_shortcut_help_on_start"],
                 "editor_wrap": values["editor_wrap"],
                 "editor_font_size": values["editor_font_size"],
@@ -2236,7 +2428,7 @@ class MainWindow(QMainWindow):
 
     def _set_hscale(self, value: int) -> None:
         if self.doc.set_hscale(value):
-            self.canvas.refresh()
+            self.wave_view.refresh()
             self._sync_editor_from_doc()
             self._sync_config_actions()
             self._update_title()
@@ -2413,7 +2605,7 @@ class MainWindow(QMainWindow):
     def dragEnterEvent(self, event) -> None:
         if event.mimeData().hasUrls():
             for url in event.mimeData().urls():
-                if url.toLocalFile().lower().endswith((".json", ".json5")):
+                if url.toLocalFile().lower().endswith((".json", ".json5", ".png", ".svg")):
                     event.acceptProposedAction()
                     return
         event.ignore()
@@ -2421,7 +2613,7 @@ class MainWindow(QMainWindow):
     def dropEvent(self, event) -> None:
         for url in event.mimeData().urls():
             path = url.toLocalFile()
-            if path.lower().endswith((".json", ".json5")):
+            if path.lower().endswith((".json", ".json5", ".png", ".svg")):
                 self.open_file(path)
                 event.acceptProposedAction()
                 return
@@ -2441,6 +2633,7 @@ def _icon_for_action(action_id: str) -> str | None:
     mapping = {
         "new": "new",
         "open": "open",
+        "import_image": "open",
         "save": "save",
         "save_as": "save",
         "export_png": "export",

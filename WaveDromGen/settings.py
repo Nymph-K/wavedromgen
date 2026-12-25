@@ -37,6 +37,7 @@ DEFAULTS: dict[str, Any] = {
     "link_wave_skin_to_theme": True,
     "light_skin": "default",
     "insert_mode_default": True,
+    "embed_json_in_image": True,
 }
 
 

@@ -228,9 +228,9 @@ class CodeEditor(QPlainTextEdit):
             if block.isVisible() and bottom >= event.rect().top():
                 number = block_number + 1
                 color = self.theme.muted
-                if number == current:
+                if block_number == current:
                     color = self.theme.accent
-                elif error is not None and number == error:
+                elif error is not None and block_number == error:
                     color = self.theme.danger
                 painter.setPen(color)
                 painter.drawText(
@@ -480,7 +480,7 @@ class CodeEditor(QPlainTextEdit):
         if stripped.endswith(("{", "[")) and after.lstrip().startswith(("}", "]")):
             cursor.beginEditBlock()
             cursor.insertText("\n" + leading + extra + "\n" + leading)
-            cursor.movePosition(QTextCursor.Left)
+            cursor.movePosition(QTextCursor.Left, QTextCursor.MoveAnchor, len(leading) + 1)
             cursor.endEditBlock()
             self.setTextCursor(cursor)
             return
@@ -598,6 +598,8 @@ class CodeEditor(QPlainTextEdit):
     def set_text_silently(self, text: str, *, reset_undo: bool = False) -> None:
         scroll = self.verticalScrollBar().value()
         cursor_pos = self.textCursor().position()
+        self._wave_cache = None
+        self._wave_cache_rev = None
         self.blockSignals(True)
         self.setPlainText(text)
         self.blockSignals(False)

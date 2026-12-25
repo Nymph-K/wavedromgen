@@ -112,6 +112,8 @@ def document_to_ascii(doc) -> str:
             blocks.append([prefix_top + top, prefix_mid + middle, prefix_top + bottom])
         else:
             blocks.append([prefix_top + top, prefix_bot + bottom])
+    if not blocks:
+        return "(empty diagram)"
     width = max(len(line) for block in blocks for line in block)
     lines: list[str] = []
     for index, block in enumerate(blocks):

@@ -9,7 +9,7 @@ from typing import Iterable
 from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtGui import QFont, QFontMetricsF
 
-from .model import GroupSpan, SignalRow, WaveDocument
+from .model import DropSlot, GroupSpan, SignalRow, WaveDocument
 from .skins import Skin, font_for_skin
 from .wavedrom_render import (
     BRICK_SIZE,
@@ -408,6 +408,53 @@ class DiagramLayout:
         rel = y - self.rows_top
         index = int(round(rel / self.row_height)) if self.row_height else 0
         return max(0, min(index, len(self.rows)))
+
+    def drop_slot_at(self, y: float, source_rows: Iterable[int] = ()) -> DropSlot:
+        """Choose the exact tree :class:`DropSlot` for a drag at vertical position ``y``."""
+        if not self.rows:
+            return DropSlot(0, None, 0, 0, "")
+        target_index = self.insertion_index(y)
+        slots = self.doc.drop_slots_at(target_index)
+        source_set = {int(r) for r in source_rows}
+        if source_set and len(slots) > 1:
+            spans = {span.group: set(range(span.start, span.end + 1)) for span in self.doc.group_spans()}
+            filtered = [
+                slot
+                for slot in slots
+                if slot.parent_group is None or not (spans.get(slot.parent_group, set()) <= source_set)
+            ]
+            if filtered:
+                slots = filtered
+        if len(slots) == 1:
+            return slots[0]
+
+        h = max(1.0, self.row_height)
+        gap_y = self.rows_top + target_index * h
+        if target_index == 0:
+            if y <= gap_y:
+                return slots[0]
+            inner = slots[1:]
+            frac = max(0.0, min(0.999999, (y - gap_y) / (0.5 * h)))
+            return inner[int(frac * len(inner))]
+        if target_index == len(self.rows):
+            if y >= gap_y:
+                return slots[-1]
+            inner = slots[:-1]
+            frac = max(0.0, min(0.999999, (y - (gap_y - 0.5 * h)) / (0.5 * h)))
+            return inner[int(frac * len(inner))]
+        if len(slots) == 2:
+            return slots[0] if y <= gap_y else slots[1]
+        frac = max(0.0, min(0.999999, (y - (gap_y - 0.5 * h)) / h))
+        return slots[int(frac * len(slots))]
+
+    def drop_line_x(self, slot: DropSlot) -> float:
+        """Starting x-coordinate for the drag-and-drop indicator line."""
+        if slot.parent_group is None or slot.depth <= 0:
+            return 0.0
+        for group in self.groups:
+            if group.span.group is slot.parent_group:
+                return group.x
+        return self.group_origin + slot.depth * self.group_level_width
 
     def max_column(self) -> int:
         """Highest selectable column (empty cycles to the right included)."""

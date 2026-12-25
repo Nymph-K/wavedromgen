@@ -193,6 +193,13 @@ class SettingsDialog(QDialog):
             )
         )
         self.link_skin.setChecked(bool(self.settings.get("link_wave_skin_to_theme", True)))
+        self.embed_json_in_image = QCheckBox(
+            self.t(
+                "Embed WaveJSON metadata when exporting PNG/SVG images",
+                "导出 PNG/SVG 图片时将 WaveJSON 文本写入图片附加信息",
+            )
+        )
+        self.embed_json_in_image.setChecked(bool(self.settings.get("embed_json_in_image", True)))
         self.show_help = QCheckBox(
             self.t("Show quick help on startup", "启动时显示快速帮助")
         )
@@ -201,6 +208,7 @@ class SettingsDialog(QDialog):
         blayout.addWidget(self.auto_advance)
         blayout.addWidget(self.live_sync)
         blayout.addWidget(self.link_skin)
+        blayout.addWidget(self.embed_json_in_image)
         blayout.addWidget(self.show_help)
         layout.addWidget(behaviour)
 
@@ -383,6 +391,7 @@ class SettingsDialog(QDialog):
         self.auto_advance.setChecked(True)
         self.live_sync.setChecked(True)
         self.link_skin.setChecked(True)
+        self.embed_json_in_image.setChecked(True)
         self.show_help.setChecked(False)
         self.theme_combo.setCurrentIndex(max(0, self.theme_combo.findData("light")))
         self.editor_wrap.setChecked(False)
@@ -400,6 +409,7 @@ class SettingsDialog(QDialog):
             "auto_advance_cell": self.auto_advance.isChecked(),
             "live_json_sync": self.live_sync.isChecked(),
             "link_wave_skin_to_theme": self.link_skin.isChecked(),
+            "embed_json_in_image": self.embed_json_in_image.isChecked(),
             "show_shortcut_help_on_start": self.show_help.isChecked(),
             "editor_wrap": self.editor_wrap.isChecked(),
             "editor_font_size": self.font_size.value(),

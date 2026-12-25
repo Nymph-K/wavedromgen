@@ -1,9 +1,9 @@
 # WaveDromGen 项目交接文档
 
-- 对应版本：**v2.3.0**（功能提交 `e3682ac`；`main` 之上下另有交接文档提交，以 `git log -1` 为准）
+- 对应版本：**v2.4.0**（以 `git log -1` 为准）
 - 文档整理日期：2026-12-26
 - 仓库：<https://github.com/Nymph-K/wavedromgen>
-- 最新发布：<https://github.com/Nymph-K/wavedromgen/releases/tag/v2.3.0>
+- 最新发布：<https://github.com/Nymph-K/wavedromgen/releases/tag/v2.4.0>
 - 许可证：MIT（原作者 Henson / blueyesess 及贡献者；v2 基于 WaveDrom 的 MIT 渲染几何重写）
 
 > 本文面向接手维护者，覆盖：当前状态、运行/构建/测试/发布流程、代码结构与关键设计、已知限制和维护入口。更详细的使用说明见 [README.md](README.md) / [README_cn.md](README_cn.md)，版本历史见 [CHANGELOG.md](CHANGELOG.md)。
@@ -29,13 +29,13 @@ v2.0 是把原 v1（Tkinter）重写为 Qt 的版本；v2.1 → v2.3 是连续�
 | 项目 | 状态 |
 |---|---|
 | 分支 / 提交 | `main`：v2.3.0 功能提交 `e3682ac` + 交接文档提交（见 `git log -1`）；工作区干净，无未提交改动 |
-| 应用版本 | `v2.3.0`（`WaveDromGen/__init__.py` 与 `pyproject.toml` 两处同步） |
-| 标签 | `v2.3.0`、`v2.2.0`、`v2.1.0`、`v2.0.0`、`v1.3.0` 等 |
-| 最近发布 | **v2.3.0**：<https://github.com/Nymph-K/wavedromgen/releases/tag/v2.3.0> |
-| 发布附件 | `WaveDromGen.exe`，46,733,355 字节，SHA-256 `8D273834575B0B542BCA5A0469E4C33DB8A9EC113F1A6E707CCFDF5BBF6879FA`（已与下载文件核对一致） |
+| 应用版本 | `v2.4.0`（`WaveDromGen/__init__.py` 与 `pyproject.toml` 两处同步） |
+| 标签 | `v2.4.0`、`v2.3.0`、`v2.2.0`、`v2.1.0`、`v2.0.0`、`v1.3.0` 等 |
+| 最近发布 | **v2.4.0**：<https://github.com/Nymph-K/wavedromgen/releases/tag/v2.4.0> |
+| 发布附件 | `WaveDromGen.exe`，47,516,540 字节，SHA-256 `EDA1A71FD68634EB57F533523D0D37F084F5A2ED28A4D01923A4572E0623459A` |
 | 旧版本 | v2.1.0 / v2.2.0 的 Release 说明已加“由更新版本取代”的指引，附件保留 |
 | CI | GitHub Actions `tests`：main 推送 + tag 推送两次运行均成功 |
-| 测试 | 80 个（34 核心 + 46 GUI 离屏测试）全部通过；`ruff` 无告警 |
+| 测试 | 92 个（39 核心 + 53 GUI 离屏测试）全部通过；`ruff` 无告警 |
 | 本地构建产物 | `dist/WaveDromGen.exe`（被 `.gitignore` 忽略，不进仓库） |
 
 远程仓库：`origin` 为 `git@github.com:Nymph-K/wavedromgen.git`。历史推送/发布曾使用 HTTPS + 临时 GitHub Token（见第 10 节安全注意事项，**不要**把 Token 写入文档、脚本或 git remote）。
@@ -170,9 +170,11 @@ wavedromgen/
                           RawEntry、GroupSpan、Selection
     waveview.py           ~1420 行：WaveCanvas（鼠标/键盘交互、内联编辑器、选区、
                           插入模式、中键拖动、块的复制粘贴文本）、WaveView（滚动区域）
-    renderer.py           ~975 行：WaveRenderer（QPainter 绘制波形、分组、名字、
+    renderer.py           ~980 行：WaveRenderer（QPainter 绘制波形、分组、名字、
                           data 标签、节点/边、选区、插入光标、chrome）、
                           PaintState、pixmap_for_document（PNG 导出）
+    image_meta.py         ~195 行：PNG（iTXt/tEXt/zTXt）与 SVG（<metadata>）内嵌
+                          WaveJSON 附加信息的写入与读取
     editor.py             ~1030 行：JsonPanel + CodeEditor（行号、高亮、查找替换、
                           智能缩进、错误标记、wave 行/字符高亮）
     layout.py             ~660 行：DiagramLayout（几何、行/列命中、分组括号布局、

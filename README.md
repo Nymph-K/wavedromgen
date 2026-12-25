@@ -1,6 +1,6 @@
 <p align="center"><img src="asset/md/logo.png" width="96" alt="WaveDromGen logo"></p>
 
-# WaveDromGen v2.3
+# WaveDromGen v2.4
 
 **A GUI digital timing-diagram editor with WaveDrom-compatible rendering, a live JSON editor and direct waveform manipulation.**
 
@@ -18,17 +18,17 @@ WaveDromGen lets you draw timing diagrams visually, edit the underlying WaveJSON
 | | Feature |
 |---|---|
 | ✏️ | **Inline editing** — double-click a signal name or a bus `data` label, type, and press <kbd>Enter</kbd> to walk the signal names or <kbd>Tab</kbd> to walk the data labels. |
-| ↕️ | **Drag to reorder** — drag signals by the left gutter; a drop line shows exactly where the signal will be inserted. Handles stay aligned whatever the name length. |
+| ↕️ | **Drag to reorder** — drag signals by the left gutter, including into the bottom of a group or out of the top of a group; an indented drop line shows the exact target position and group. Handles stay aligned whatever the name length. |
 | ↔️ | **Split views** — Wave above/below the editor, side-by-side, or either pane alone. Valid JSON renders live; waveform edits rewrite the JSON. |
 | 🗂️ | **Tabs** — open several WaveJSON files at once; each tab keeps its own editor text, selection, zoom and scroll position, and signals or groups can be copied between tabs. |
 | ⏱️ | **Adaptive clocks** — lanes whose names contain `clk` or `clock` follow the longest signal automatically, shrinking as well as growing. |
 | 🧩 | **Signal groups** — select signals and press <kbd>Ctrl</kbd>+<kbd>G</kbd> to wrap them in a named group; groups can be nested, selected by their bracket, copied, duplicated, moved and ungrouped as a unit. Empty `{}` rows are supported too. |
-| ➕ | **Signal editing** — add, insert, delete, duplicate, copy and paste signals or groups, all with configurable shortcuts. New signals match the clock length and <kbd>Ctrl</kbd>+<kbd>Enter</kbd> starts editing the new name. |
+| ➕ | **Signal editing** — add, insert, delete, duplicate, copy and paste signals or groups, all with configurable shortcuts. New signals match the clock length and <kbd>Ctrl</kbd>+<kbd>Enter</kbd> inserts below the selection and starts editing the new name. |
 | 🖱️ | **Range waveform editing** — drag-select any block of cells (including empty cycles right of the lane end) and type WaveDrom characters (`0 1 x z = u d p P n N l L h H 2..9 \| .`) to paint the whole block. Copy/paste moves the complete rectangular block. |
 | ⏹️ | **Cycle delete / insert** — <kbd>Del</kbd> removes the selected cycles, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd>/<kbd>→</kbd> inserts a cycle, and the middle mouse button toggles an insert mode for continuous typing. A palette of common wave characters and cycle buttons sits above the canvas. |
 | 🎯 | **Insert caret & multi-lane insert** — insert mode highlights the target cycle with a vertical caret; middle-drag selects several lanes and typing inserts into all of them at once. |
 | 🎛️ | **Diagram settings** — a dialog for skin, `hscale`, head/foot text and `tick`/`tock`/`every`, plus quick `period`/`phase` editing. |
-| ⌨️ | **Configurable shortcuts** — 72 actions, keyboard capture, conflict detection, presets and saving in Preferences. |
+| ⌨️ | **Configurable shortcuts** — 73 actions, keyboard capture, conflict detection, presets and saving in Preferences. |
 | 🎨 | **Polished UI** — light/dark themes (dark mode switches the waveform to the dark skin), English/中文 UI, zoom, time ruler, selection, context menus, recent files and a compact editor. |
 | 🧩 | **WaveJSON compatible** — nested signal groups, `{}` spacer rows, `period`, `phase`, array or string `data`, `node`, `edge` arrows and sharp lines, JSONML `head`/`foot`, unknown fields preserved. |
 | 🪶 | **Lightweight text editor** — line numbers, current-line highlight, JSON/JSON5 highlighting, smart indent, find/replace, format and inline error markers. |
@@ -151,7 +151,7 @@ Any signal whose name contains `clk` or `clock` follows the longest signal in bo
 |---|---|
 | Insert above | <kbd>Insert</kbd> |
 | Insert below | <kbd>Ctrl</kbd>+<kbd>Insert</kbd> |
-| Add at end (and edit the name) | <kbd>Ctrl</kbd>+<kbd>Enter</kbd> |
+| Add below (and edit the name) | <kbd>Ctrl</kbd>+<kbd>Enter</kbd> |
 | Insert empty `{}` row | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Insert</kbd> |
 | Duplicate | <kbd>Ctrl</kbd>+<kbd>D</kbd> |
 | Copy / cut / paste | <kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>X</kbd> / <kbd>V</kbd> |
@@ -202,7 +202,7 @@ A few useful defaults:
 
 ### Skins and export
 
-**View → Skin** switches between the official `default`, `lowkey`, `narrow` and `dark` skins. When the dark UI theme is active the waveform automatically uses the `dark` skin; this can be turned off in **Preferences → Behaviour**. **View → Horizontal Scale** changes WaveDrom's `hscale`. Export PNG/SVG from the File menu; the dialog defaults to the current file name and remembers the last export folder. **Copy Diagram as Image** puts a high-resolution render on the clipboard.
+**View → Skin** switches between the official `default`, `lowkey`, `narrow` and `dark` skins. When the dark UI theme is active the waveform automatically uses the `dark` skin; this can be turned off in **Preferences → Behaviour**. **View → Horizontal Scale** changes WaveDrom's `hscale`. Export PNG/SVG from the File menu; the dialog defaults to the current file name, remembers the last export folder, and embeds the WaveJSON text in image metadata (PNG `iTXt` / SVG `<metadata>`, toggleable in Preferences). Use **File → Import from Image…** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd>), **File → Open…**, or drag-and-drop to recover the WaveJSON from an exported PNG/SVG. **Copy Diagram as Image** puts a high-resolution render on the clipboard.
 
 ### Relations and ASCII
 
@@ -212,7 +212,7 @@ Use the **Node** tool to place a one-character node marker on a waveform cell, t
 
 ## WaveJSON compatibility
 
-WaveDromGen v2.3 preserves the WaveJSON fields it understands and unknown fields it does not. It supports:
+WaveDromGen v2.4 preserves the WaveJSON fields it understands and unknown fields it does not. It supports:
 
 - `signal` lanes with `name`, `wave`, `data` (string or array), `node`, `period`, `phase` and extra fields;
 - **named signal groups**, including nested groups, kept as arrays instead of being flattened;
@@ -233,6 +233,7 @@ WaveDromGen/
   app.py             Qt main window, document tabs, actions, menus and file I/O
   waveview.py        interactive canvas, inline editors, selection, insert mode and drag
   renderer.py        QPainter waveform/group/edge renderer and PNG export helper
+  image_meta.py      PNG/SVG embedded WaveJSON metadata read/write helpers
   layout.py          geometry, group brackets, hit testing, data-label targets
   model.py           WaveJSON document model: groups, history, clock fitting, JSON5
   wavedrom_render.py Python port of WaveDrom's brick/marker algorithm

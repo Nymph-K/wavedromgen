@@ -288,7 +288,7 @@ class WaveCanvas(QWidget):
         )
         self._renderer.paint(painter, self._layout, state)
         # A subtle card edge separates the diagram from the scroll background.
-        pen = QPen(self.colors.border, 1.0)
+        pen = QPen(self._renderer._colors_for(skin).border, 1.0)
         painter.setPen(pen)
         painter.setBrush(Qt.NoBrush)
         painter.drawRect(
@@ -609,12 +609,17 @@ class WaveCanvas(QWidget):
                     self._drag = DragState(
                         active=True,
                         source_rows=tuple(rows),
-                        target_index=self._layout.insertion_index(event.position().y()),
-                        label=f"Move {len(rows)} signal" + ("s" if len(rows) != 1 else ""),
                     )
                     self.setCursor(Qt.ClosedHandCursor)
             if self._drag_started:
-                self._drag.target_index = self._layout.insertion_index(event.position().y())
+                slot = self._layout.drop_slot_at(event.position().y(), self._drag.source_rows)
+                count = len(self._drag.source_rows)
+                base_label = f"Move {count} signal" + ("s" if count != 1 else "")
+                self._drag.target_index = slot.target_index
+                self._drag.target_depth = slot.depth
+                self._drag.line_x = self._layout.drop_line_x(slot)
+                self._drag.target_slot = slot
+                self._drag.label = f"{base_label} → {slot.group_name}" if slot.group_name else base_label
                 self.update()
                 return
         if self._mode in ("middle-select", "middle-rows"):
@@ -697,11 +702,15 @@ class WaveCanvas(QWidget):
         if event.button() == Qt.LeftButton:
             if self._mode in ("row-press", "group-press") and self._drag_started and self._drag.active:
                 target = self._drag.target_index
+                slot = self._drag.target_slot
                 rows = list(self._drag.source_rows)
                 self._drag = DragState()
                 self._drag_started = False
                 if rows:
-                    moved = self.doc.move_rows(rows, target)
+                    if slot is not None:
+                        moved = self.doc.move_rows_to_slot(rows, slot)
+                    else:
+                        moved = self.doc.move_rows(rows, target)
                     if moved:
                         self.set_row_selection(moved)
                         self.active_cell = (moved[0], 0)
@@ -764,7 +773,14 @@ class WaveCanvas(QWidget):
         elif pos.x() >= self._layout.wave_origin:
             cell = self._cell_from_pos(QPointF(pos))
             if cell is not None:
-                self._set_active(cell[0], cell[1])
+                in_existing = False
+                if self.selection is not None:
+                    sel = self.selection.normalized()
+                    in_existing = sel.row0 <= cell[0] <= sel.row1 and sel.col0 <= cell[1] <= sel.col1
+                if in_existing:
+                    self.active_cell = cell
+                else:
+                    self._set_active(cell[0], cell[1])
             else:
                 self._selected_rows = [row.index]
                 self._row_anchor = row.index

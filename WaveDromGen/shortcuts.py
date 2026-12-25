@@ -37,7 +37,8 @@ CATEGORY_ZH = {
 ACTIONS: tuple[ActionDef, ...] = (
     # File
     ActionDef("new", "New", "新建", "File", ("Ctrl+N",), "Create a new diagram", "app"),
-    ActionDef("open", "Open…", "打开…", "File", ("Ctrl+O",), "Open a WaveJSON file", "app"),
+    ActionDef("open", "Open…", "打开…", "File", ("Ctrl+O",), "Open a WaveJSON file or image with embedded metadata", "app"),
+    ActionDef("import_image", "Import from Image…", "从图片导入 JSON…", "File", ("Ctrl+Shift+O",), "Import embedded WaveJSON metadata from a PNG or SVG image", "app"),
     ActionDef("save", "Save", "保存", "File", ("Ctrl+S",), "Save the current diagram", "app"),
     ActionDef("save_as", "Save As…", "另存为…", "File", ("Ctrl+Shift+S",), "Save to a new file", "app"),
     ActionDef("export_png", "Export PNG…", "导出 PNG…", "File", ("Ctrl+Shift+E",), "Export a PNG image", "app"),
@@ -50,7 +51,7 @@ ACTIONS: tuple[ActionDef, ...] = (
     ActionDef("select_all", "Select All", "全选", "Edit", ("Ctrl+A",), "Select all cells or editor text", "app"),
     ActionDef("row_insert_above", "Insert Signal Above", "在上方插入信号", "Signal", ("Insert",), "Insert a blank signal above", "canvas"),
     ActionDef("row_insert_below", "Insert Signal Below", "在下方插入信号", "Signal", ("Ctrl+Insert",), "Insert a blank signal below", "canvas"),
-    ActionDef("row_add", "Add Signal at End", "添加信号到末尾", "Signal", ("Ctrl+Return",), "Append a blank signal and edit its name", "canvas"),
+    ActionDef("row_add", "Add Signal", "添加信号", "Signal", ("Ctrl+Return",), "Insert a blank signal below the selection and edit its name", "canvas"),
     ActionDef("row_insert_spacer", "Insert Empty Row {}", "插入空行 {}", "Signal", ("Ctrl+Shift+Insert",), "Insert a bare {} spacer lane", "canvas"),
     ActionDef("row_duplicate", "Duplicate Signal", "复制信号", "Signal", ("Ctrl+D",), "Duplicate selected signals or groups", "canvas"),
     ActionDef("row_copy", "Copy Signal / Cells", "复制信号/波形块", "Signal", ("Ctrl+C",), "Copy the selected signal rows, or the waveform block when cells are selected", "canvas"),

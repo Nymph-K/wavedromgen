@@ -483,6 +483,115 @@ class CompatibilityTests(unittest.TestCase):
         self.assertTrue(doc.insert_text(1, 0, "y"))
         self.assertEqual(doc.rows[1].wave, "y0123")
 
+    def test_set_hscale_returns_change_flag(self):
+        doc = WaveDocument()
+        self.assertEqual(doc.hscale(), 1)
+        self.assertFalse(doc.set_hscale(1))
+        self.assertTrue(doc.set_hscale(3))
+        self.assertEqual(doc.hscale(), 3)
+        self.assertFalse(doc.set_hscale(3))
+
+    def test_noop_property_and_diagram_updates_do_not_dirty(self):
+        doc = WaveDocument()
+        self.assertFalse(doc.dirty)
+        self.assertFalse(
+            doc.update_row(
+                0,
+                {
+                    "name": doc.rows[0].name,
+                    "wave": doc.rows[0].wave,
+                    "node": doc.rows[0].node,
+                    "period": doc.rows[0].period,
+                    "phase": doc.rows[0].phase,
+                    "data": doc.rows[0].data_items(),
+                },
+            )
+        )
+        self.assertFalse(doc.dirty)
+        self.assertFalse(doc.can_undo)
+        self.assertFalse(
+            doc.apply_diagram_settings(
+                skin=doc.skin_name(),
+                hscale=doc.hscale(),
+                head={},
+                foot={},
+            )
+        )
+        self.assertFalse(doc.dirty)
+        self.assertFalse(doc.can_undo)
+
+    def test_ascii_on_spacer_only_document(self):
+        doc = WaveDocument()
+        doc.load_dict({"signal": [{}, {}]})
+        self.assertEqual(document_to_ascii(doc), "(empty diagram)")
+
+    def test_move_rows_into_group_bottom_and_out_of_group_top(self):
+        doc = WaveDocument()
+        doc.load_dict(
+            {
+                "signal": [
+                    {"name": "clk", "wave": "p..."},
+                    ["G", {"name": "a", "wave": "01.."}, {"name": "b", "wave": "10.."}],
+                    {"name": "c", "wave": "00.."},
+                ]
+            }
+        )
+        # Drag "c" (row 3) into the bottom of group "G" (gap 3, slot 0 = inside G bottom).
+        slots = doc.drop_slots_at(3)
+        self.assertEqual([(s.depth, s.group_name) for s in slots], [(1, "G"), (0, "")])
+        moved = doc.move_rows_to_slot([3], slots[0])
+        self.assertEqual(moved, [3])
+        tree = doc.dump_dict()["signal"]
+        self.assertEqual(len(tree), 2)
+        self.assertEqual(tree[1][0], "G")
+        self.assertEqual([item["name"] for item in tree[1][1:]], ["a", "b", "c"])
+
+        # Drag "a" (row 1, top of "G") out of the top of "G" (gap 1, slot 0 = outside G).
+        slots_top = doc.drop_slots_at(1)
+        self.assertEqual([(s.depth, s.group_name) for s in slots_top], [(0, ""), (1, "G")])
+        moved = doc.move_rows_to_slot([1], slots_top[0])
+        self.assertEqual(moved, [1])
+        tree = doc.dump_dict()["signal"]
+        self.assertEqual(tree[0]["name"], "clk")
+        self.assertEqual(tree[1]["name"], "a")
+        self.assertEqual(tree[2][0], "G")
+        self.assertEqual([item["name"] for item in tree[2][1:]], ["b", "c"])
+
+        # Group at the very top of document: drag top child out above the group.
+        doc2 = WaveDocument()
+        doc2.load_dict(
+            {
+                "signal": [
+                    ["Top", {"name": "x", "wave": "01.."}, {"name": "y", "wave": "10.."}],
+                    {"name": "z", "wave": "00.."},
+                ]
+            }
+        )
+        top_slots = doc2.drop_slots_at(0)
+        self.assertEqual([(s.depth, s.group_name) for s in top_slots], [(0, ""), (1, "Top")])
+        doc2.move_rows_to_slot([0], top_slots[0])
+        tree2 = doc2.dump_dict()["signal"]
+        self.assertEqual(tree2[0]["name"], "x")
+        self.assertEqual(tree2[1][0], "Top")
+        self.assertEqual([item["name"] for item in tree2[1][1:]], ["y"])
+
+    def test_svg_metadata_roundtrip(self):
+        from WaveDromGen.image_meta import (
+            embed_wavejson_in_svg_text,
+            extract_wavejson_from_svg_text,
+        )
+
+        svg = '<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg"><desc>demo</desc></svg>'
+        payload = '{\n  "signal": [{"name": "时钟]]>", "wave": "p..."}]\n}\n'
+        embedded = embed_wavejson_in_svg_text(svg, payload)
+        self.assertIn("<metadata>", embedded)
+        extracted = extract_wavejson_from_svg_text(embedded)
+        self.assertEqual(extracted, payload)
+        # Re-embedding replaces instead of duplicating.
+        embedded2 = embed_wavejson_in_svg_text(embedded, '{"signal": []}')
+        self.assertEqual(embedded2.count("wavedromgen:wavejson"), 2)  # open + close tag
+        self.assertEqual(extract_wavejson_from_svg_text(embedded2), '{"signal": []}')
+
 
 
 class SettingsTests(unittest.TestCase):

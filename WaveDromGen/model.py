@@ -416,6 +416,17 @@ class GroupSpan:
         return self.end - self.start + 1
 
 
+@dataclass(frozen=True)
+class DropSlot:
+    """One concrete tree insertion point at a flat row boundary."""
+
+    target_index: int
+    parent_group: Group | None
+    position: int
+    depth: int
+    group_name: str = ""
+
+
 def _parse_signal_nodes(items: Sequence[Any]) -> list[SignalNode]:
     nodes: list[SignalNode] = []
     for item in items:
@@ -1249,6 +1260,142 @@ class WaveDocument:
         count = len(rows_of_nodes(nodes))
         return list(range(index, min(index + count, len(self.rows))))
 
+    def drop_slots_at(self, target_index: int) -> list[DropSlot]:
+        """Return candidate tree insertion slots at flat gap ``target_index``.
+
+        Ordered from top to bottom in the visual tree:
+        1. Closing groups of the row above (innermost to outermost) — drop into group bottom.
+        2. Common ancestor level between the row above and the row below.
+        3. Opening groups of the row below (outermost to innermost) — drop into group top.
+        """
+        count = len(self.rows)
+        target_index = max(0, min(int(target_index), count))
+        prev_chain = self._row_chain(target_index - 1) if target_index > 0 else []
+        next_chain = self._row_chain(target_index) if target_index < count else []
+        prev_groups = [lst[pos] for lst, pos in prev_chain[:-1] if isinstance(lst[pos], Group)]
+        next_groups = [lst[pos] for lst, pos in next_chain[:-1] if isinstance(lst[pos], Group)]
+        common = 0
+        while (
+            common < len(prev_groups)
+            and common < len(next_groups)
+            and prev_groups[common] is next_groups[common]
+        ):
+            common += 1
+
+        slots: list[DropSlot] = []
+        # 1. Closing groups (innermost to outermost): insert at bottom of group.
+        for level in range(len(prev_groups) - 1, common - 1, -1):
+            group = prev_groups[level]
+            pos = prev_chain[level + 1][1] + 1
+            slots.append(
+                DropSlot(
+                    target_index=target_index,
+                    parent_group=group,
+                    position=pos,
+                    depth=level + 1,
+                    group_name=group.display_name,
+                )
+            )
+        # 2. Common ancestor level.
+        common_group = prev_groups[common - 1] if common > 0 else None
+        if next_chain:
+            common_pos = next_chain[common][1]
+        elif prev_chain:
+            common_pos = prev_chain[common][1] + 1
+        else:
+            common_pos = 0
+        slots.append(
+            DropSlot(
+                target_index=target_index,
+                parent_group=common_group,
+                position=common_pos,
+                depth=common,
+                group_name=common_group.display_name if common_group is not None else "",
+            )
+        )
+        # 3. Opening groups (outermost to innermost): insert at top of group.
+        for level in range(common, len(next_groups)):
+            group = next_groups[level]
+            pos = next_chain[level + 1][1]
+            slots.append(
+                DropSlot(
+                    target_index=target_index,
+                    parent_group=group,
+                    position=pos,
+                    depth=level + 1,
+                    group_name=group.display_name,
+                )
+            )
+        return slots
+
+    def _group_list_chain(self, target_group: Group | None) -> list[tuple[list[Any], int]]:
+        """Return ``(parent_list, index)`` chain from root down to ``target_group``."""
+        if target_group is None:
+            return []
+        chain: list[tuple[list[Any], int]] = []
+
+        def walk(nodes: list[Any]) -> bool:
+            for pos, node in enumerate(nodes):
+                if isinstance(node, Group):
+                    chain.append((nodes, pos))
+                    if node is target_group:
+                        return True
+                    if walk(node.children):
+                        return True
+                    chain.pop()
+            return False
+
+        walk(self.signal_tree)
+        return chain
+
+    def move_rows_to_slot(self, indices: Iterable[int], slot: DropSlot) -> list[int]:
+        """Move ``indices`` to an explicit tree :class:`DropSlot`."""
+        selected = sorted({int(i) for i in indices if 0 <= int(i) < len(self.rows)})
+        if not selected:
+            return []
+        # Capture sibling identities before mutation so the exact target index
+        # survives removal of earlier siblings or pruning of emptied groups.
+        fallback_chain: list[tuple[list[Any], set[int]]] = []
+        if slot.parent_group is None:
+            target_list = self.signal_tree
+            pos = max(0, min(slot.position, len(target_list)))
+            fallback_chain.append((target_list, {id(item) for item in target_list[:pos]}))
+        else:
+            anc_chain = self._group_list_chain(slot.parent_group)
+            for anc_list, anc_pos in anc_chain:
+                fallback_chain.append((anc_list, {id(item) for item in anc_list[:anc_pos]}))
+            target_list = slot.parent_group.children
+            pos = max(0, min(slot.position, len(target_list)))
+            fallback_chain.append((target_list, {id(item) for item in target_list[:pos]}))
+
+        before_snapshot = self.snapshot()
+        undo_before = len(self._undo)
+        self._record("move-row")
+        nodes = self._collect_nodes(set(selected))
+        self._remove_selected(set(selected))
+        self._prune_groups()
+        live = self._live_lists()
+        inserted = False
+        for lst, before_ids in reversed(fallback_chain):
+            if id(lst) in live:
+                insert_pos = sum(1 for item in lst if id(item) in before_ids)
+                lst[insert_pos:insert_pos] = list(nodes)
+                inserted = True
+                break
+        if not inserted:
+            self.signal_tree.extend(nodes)
+        self._rebuild_rows()
+        if self.auto_extend_clocks:
+            self.fit_clocks(record=False)
+        if self.snapshot() == before_snapshot:
+            if len(self._undo) > undo_before:
+                self._undo.pop()
+            self._dirty = self.snapshot() != self._saved_snapshot
+        else:
+            self._dirty = True
+        inserted_row_ids = {id(row) for row in rows_of_nodes(nodes)}
+        return [idx for idx, row in enumerate(self.rows) if id(row) in inserted_row_ids]
+
     def move_rows(self, indices: Iterable[int], target: int) -> list[int]:
         selected = sorted({i for i in indices if 0 <= i < len(self.rows)})
         if not selected:
@@ -1301,8 +1448,7 @@ class WaveDocument:
         row = self.row(index)
         if row is None:
             return False
-        self._record("row-properties")
-        changed = False
+        updates: dict[str, Any] = {}
         for key in ("name", "wave", "node", "period", "phase"):
             if key not in values:
                 continue
@@ -1314,22 +1460,27 @@ class WaveDocument:
             elif key in ("name", "wave", "node"):
                 value = "" if value is None else str(value)
             if row._data.get(key) != value:
-                row._data[key] = value
-                changed = True
+                updates[key] = value
+        new_data_items: list[str] | None = None
         if "data" in values:
             items = values["data"]
             if isinstance(items, str):
                 items = items.split()
             items = [str(item) for item in (items or [])]
             if row.data_items() != items:
-                row.set_data_items(items, as_list=True)
-                changed = True
-        if changed:
-            row.ensure_length(len(row.wave))
-            if self.auto_extend_clocks:
-                self.fit_clocks(record=False)
-            self._dirty = True
-        return changed
+                new_data_items = items
+        if not updates and new_data_items is None:
+            return False
+        self._record("row-properties")
+        for key, value in updates.items():
+            row._data[key] = value
+        if new_data_items is not None:
+            row.set_data_items(new_data_items, as_list=True)
+        row.ensure_length(len(row.wave))
+        if self.auto_extend_clocks:
+            self.fit_clocks(record=False)
+        self._dirty = True
+        return True
 
     def set_data_label(self, index: int, label_index: int, value: str) -> bool:
         row = self.row(index)
@@ -1647,8 +1798,8 @@ class WaveDocument:
         self._dirty = True
         return True
 
-    def set_hscale(self, value: int) -> None:
-        self.set_config("hscale", max(1, min(100, int(value))))
+    def set_hscale(self, value: int) -> bool:
+        return self.set_config("hscale", max(1, min(100, int(value))))
 
     def set_skin(self, skin: str, *, record: bool = True, mark_dirty: bool = True) -> bool:
         if self.config.get("skin") == skin:
@@ -1693,16 +1844,10 @@ class WaveDocument:
         foot: dict[str, Any] | None = None,
     ) -> bool:
         """Apply one batch of diagram settings with a single undo entry."""
-        self._record("diagram-settings")
-        changed = False
-        if skin is not None and self.config.get("skin") != skin:
-            self.config["skin"] = skin
-            changed = True
-        if hscale is not None:
-            hscale = max(1, min(100, int(hscale)))
-            if self.config.get("hscale") != hscale:
-                self.config["hscale"] = hscale
-                changed = True
+        skin_change = skin is not None and self.config.get("skin") != skin
+        new_hscale = max(1, min(100, int(hscale))) if hscale is not None else None
+        hscale_change = new_hscale is not None and self.config.get("hscale") != new_hscale
+        section_changes: list[tuple[str, dict[str, Any] | None]] = []
         for key, values in (("head", head), ("foot", foot)):
             if values is None:
                 continue
@@ -1713,14 +1858,23 @@ class WaveDocument:
             }
             if cleaned:
                 if self._fields.get(key) != cleaned:
-                    self._fields[key] = cleaned
-                    changed = True
+                    section_changes.append((key, cleaned))
             elif key in self._fields:
+                section_changes.append((key, None))
+        if not (skin_change or hscale_change or section_changes):
+            return False
+        self._record("diagram-settings")
+        if skin_change and skin is not None:
+            self.config["skin"] = skin
+        if hscale_change and new_hscale is not None:
+            self.config["hscale"] = new_hscale
+        for key, cleaned in section_changes:
+            if cleaned is None:
                 del self._fields[key]
-                changed = True
-        if changed:
-            self._dirty = True
-        return changed
+            else:
+                self._fields[key] = cleaned
+        self._dirty = True
+        return True
 
     def set_period(self, index: int, value: int) -> bool:
         row = self.row(index)

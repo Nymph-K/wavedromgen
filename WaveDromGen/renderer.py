@@ -47,6 +47,9 @@ class DragState:
     active: bool = False
     source_rows: tuple[int, ...] = ()
     target_index: int = 0
+    target_depth: int = 0
+    line_x: float = 0.0
+    target_slot: object = None
     label: str = ""
 
 
@@ -784,14 +787,15 @@ class WaveRenderer:
     ) -> None:
         z = layout.zoom
         y = layout.rows_top + drag.target_index * layout.row_height
+        x0 = max(0.0, float(drag.line_x))
         painter.save()
         pen = QPen(colors.accent, max(2.0, 2.4 * z))
         painter.setPen(pen)
-        painter.drawLine(QPointF(0, y), QPointF(layout.width, y))
+        painter.drawLine(QPointF(x0, y), QPointF(layout.width, y))
         painter.setBrush(colors.accent)
         painter.setPen(Qt.NoPen)
         triangle = QPolygonF(
-            [QPointF(0, y - 5 * z), QPointF(7 * z, y), QPointF(0, y + 5 * z)]
+            [QPointF(x0, y - 5 * z), QPointF(x0 + 7 * z, y), QPointF(x0, y + 5 * z)]
         )
         painter.drawPolygon(triangle)
         if drag.source_rows:
@@ -808,7 +812,8 @@ class WaveRenderer:
             metrics = QFontMetricsF(font)
             width = metrics.horizontalAdvance(drag.label) + 18 * z
             height = metrics.height() + 8 * z
-            rect = QRectF(min(layout.width - width - 10 * z, 20 * z), max(0, y - height - 5 * z), width, height)
+            badge_x = max(x0 + 12 * z, 20 * z)
+            rect = QRectF(min(layout.width - width - 10 * z, badge_x), max(0, y - height - 5 * z), width, height)
             painter.setBrush(QColor(colors.accent.red(), colors.accent.green(), colors.accent.blue(), 232))
             painter.setPen(Qt.NoPen)
             painter.drawRoundedRect(rect, 5 * z, 5 * z)

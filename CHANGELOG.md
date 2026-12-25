@@ -2,6 +2,51 @@
 
 All notable changes to WaveDromGen are documented here.
 
+## [2.4.0] — 2026-12-26
+
+Image-embedded WaveJSON metadata, tree-aware group drag-and-drop and a round of
+editor and layout fixes.
+
+### Added
+
+- **Embed & import WaveJSON metadata in PNG/SVG exports**: exporting PNG writes
+  the canonical WaveJSON into a UTF-8 `iTXt` (`WaveJSON`) chunk and exporting
+  SVG embeds it inside `<metadata><wavedromgen:wavejson>`. Enabled by default
+  and toggleable in **Preferences → Behaviour**.
+- **Import from Image** (**File → Import from Image…**,
+  <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd>): extract embedded WaveJSON
+  from a PNG or SVG image into a new untitled tab (never overwriting the image
+  on save). Images can also be opened directly via **File → Open…** or
+  drag-and-drop onto the window.
+- **Tree-aware group drag-and-drop**: signals can now be dragged directly into
+  the bottom of a group or pulled out of the top of a group (including groups at
+  row 0 and nested groups); the drop indicator line indents to the target group
+  bracket and labels the target group.
+
+### Fixed
+
+- <kbd>Ctrl</kbd>+<kbd>Enter</kbd> now inserts the new signal directly below the
+  selected signal(s) instead of always appending at the bottom of the diagram.
+- Waveform-to-editor selection highlighting now skips empty `{}` spacer rows
+  and node-only rows so signals below an empty row highlight the right `wave`
+  string.
+- **View → Horizontal Scale** (`hscale`) now updates the waveform canvas,
+  scrollbars and JSON editor (`WaveDocument.set_hscale()` previously returned
+  `None`).
+- Fixed line-number gutter off-by-one highlighting for the active and error
+  lines in the JSON editor, and fixed cursor placement on auto-indent inside
+  `{}` / `[]`.
+- Enabled window drag-and-drop (`setAcceptDrops(True)`) for `.json`, `.json5`,
+  `.png` and `.svg` files.
+- Fixed tab reordering (`tabMoved`) keeping the document list and active tab
+  index in sync.
+- Fixed Save As default filename on untitled documents no longer appending
+  `.json` to a directory path.
+- Preserved multi-cell selections when right-clicking inside the selection.
+- Prevented no-op Signal Properties / Diagram Settings applies from marking the
+  document dirty or pushing duplicate undo snapshots.
+- Fixed ASCII preview crashing on diagrams that only contain empty `{}` rows.
+
 ## [2.3.0] — 2026-10-31
 
 Palette and localisation polish for the v2.2 waveform editor.

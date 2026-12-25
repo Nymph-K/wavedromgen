@@ -626,14 +626,16 @@ class CycleEditingTests(GuiTestBase):
 
     def test_ctrl_enter_opens_name_editor(self):
         self._focus_canvas()
+        self.canvas._set_active(0, 0)
         QTest.keyClick(self.canvas, Qt.Key_Return, Qt.ControlModifier)
         QTest.qWait(100)
         self.assertTrue(self.canvas._editing)
         self.assertEqual(self.canvas._editing_target.kind, "name")
+        self.assertEqual(self.canvas._editing_target.row, 1)
         self.canvas._editor.setText("payload")
         QTest.keyClick(self.canvas._editor, Qt.Key_Return)
         QTest.qWait(80)
-        self.assertEqual(self.win.doc.rows[-1].name, "payload")
+        self.assertEqual(self.win.doc.rows[1].name, "payload")
 
     def test_editor_follows_waveform_selection(self):
         from WaveDromGen.model import Selection
@@ -981,6 +983,231 @@ class WaveEditingV22Tests(GuiTestBase):
         self.assertIn("名称", row_texts)
         self.assertIn("波形", row_texts)
         row_dialog.deleteLater()
+
+
+class V24FixesAndMetadataTests(GuiTestBase):
+    """Tests for v2.4 bug fixes and image metadata export/import."""
+
+    def _load(self, source):
+        self.win._apply_editor_text(json.dumps(source))
+        self.win.editor_panel.set_text(self.win._json_text())
+        self.win.editor_panel.mark_synced()
+        self.canvas.refresh()
+        QTest.qWait(70)
+
+    def test_ctrl_enter_inserts_below_selected_signal(self):
+        self._load(
+            {
+                "signal": [
+                    {"name": "clk", "wave": "p..."},
+                    {"name": "a", "wave": "01.."},
+                    {"name": "b", "wave": "10.."},
+                ]
+            }
+        )
+        self._focus_canvas()
+        # Select middle signal "a" (row 1) and press Ctrl+Return -> inserts at row 2.
+        self.canvas._set_active(1, 0)
+        QTest.keyClick(self.canvas, Qt.Key_Return, Qt.ControlModifier)
+        QTest.qWait(90)
+        self.assertTrue(self.canvas._editing)
+        self.assertEqual(self.canvas._editing_target.row, 2)
+        self.canvas._editor.setText("mid")
+        QTest.keyClick(self.canvas._editor, Qt.Key_Escape)
+        QTest.qWait(40)
+        # Re-select row 1 and insert again, committing the new name.
+        self.canvas._set_active(1, 0)
+        QTest.keyClick(self.canvas, Qt.Key_Return, Qt.ControlModifier)
+        QTest.qWait(90)
+        self.canvas._editor.setText("below_a")
+        QTest.keyClick(self.canvas._editor, Qt.Key_Return)
+        QTest.qWait(80)
+        self.assertEqual([r.name for r in self.win.doc.rows[:3]], ["clk", "a", "below_a"])
+
+    def test_editor_sync_skips_empty_rows(self):
+        self._load(
+            {
+                "signal": [
+                    {"name": "clk", "wave": "p......."},
+                    {},
+                    {"name": "bus", "wave": "x.==x...", "data": ["A", "B"]},
+                    {},
+                    {"name": "sig", "wave": "01......"},
+                ]
+            }
+        )
+        self._focus_canvas()
+        editor = self.win.editor_panel.editor
+        # Selecting row 2 ("bus") below an empty row must highlight "bus", not "sig".
+        self.canvas.selection = Selection(2, 2, 2, 3)
+        self.canvas.active_cell = (2, 2)
+        self.canvas._emit_cursor_info()
+        QTest.qWait(60)
+        text = editor.toPlainText()
+        highlighted = [
+            text[sel.cursor.selectionStart() : sel.cursor.selectionEnd()]
+            for sel in editor._wave_selections
+        ]
+        self.assertEqual(highlighted, ["=="])
+
+        # Selecting row 4 ("sig") below two empty rows highlights "sig".
+        self.canvas.set_row_selection([4])
+        self.canvas._emit_cursor_info()
+        QTest.qWait(60)
+        highlighted = [
+            text[sel.cursor.selectionStart() : sel.cursor.selectionEnd()]
+            for sel in editor._wave_selections
+        ]
+        self.assertEqual(highlighted, ["01......"])
+
+        # Selecting only the empty row clears the wave highlight.
+        self.canvas.set_row_selection([1])
+        self.canvas._emit_cursor_info()
+        QTest.qWait(60)
+        self.assertEqual(editor._wave_selections, [])
+
+        # Multi-row selection spanning empty rows highlights only the real wave strings.
+        self.canvas.set_row_selection([0, 1, 2, 3, 4])
+        self.canvas._emit_cursor_info()
+        QTest.qWait(60)
+        highlighted = [
+            text[sel.cursor.selectionStart() : sel.cursor.selectionEnd()]
+            for sel in editor._wave_selections
+        ]
+        self.assertEqual(highlighted, ["p.......", "x.==x...", "01......"])
+
+    def test_hscale_updates_waveform_layout_and_json(self):
+        before_unit = self.canvas._layout.time_unit_width
+        before_width = self.canvas._layout.width
+        self.win.local_actions["hscale:3"].trigger()
+        QTest.qWait(80)
+        self.assertEqual(self.win.doc.hscale(), 3)
+        self.assertAlmostEqual(self.canvas._layout.time_unit_width, before_unit * 3, places=2)
+        self.assertGreater(self.canvas._layout.width, before_width * 2)
+        self.assertIn('"hscale": 3', self.win.editor_panel.text())
+        self.assertTrue(self.win.local_actions["hscale:3"].isChecked())
+
+    def test_drag_into_group_bottom_and_out_of_group_top(self):
+        self._load(
+            {
+                "signal": [
+                    {"name": "clk", "wave": "p..."},
+                    ["G", {"name": "a", "wave": "01.."}, {"name": "b", "wave": "10.."}],
+                    {"name": "c", "wave": "00.."},
+                ]
+            }
+        )
+        # Drag "c" (row 3) up into lower half of "b" (row 2) -> enters bottom of group "G".
+        row2 = self.canvas._layout.rows[2]
+        row3 = self.canvas._layout.rows[3]
+        start_c = QPoint(15, int(row3.slot_top + 12))
+        drop_in_bottom = QPoint(15, int(row2.slot_top + self.canvas._layout.row_height * 0.8))
+        QTest.mousePress(self.canvas, Qt.LeftButton, Qt.NoModifier, start_c)
+        QTest.mouseMove(self.canvas, drop_in_bottom)
+        QTest.qWait(30)
+        self.assertTrue(self.canvas._drag.active)
+        self.assertEqual(self.canvas._drag.target_depth, 1)
+        self.assertGreater(self.canvas._drag.line_x, 0.0)
+        QTest.mouseRelease(self.canvas, Qt.LeftButton, Qt.NoModifier, drop_in_bottom)
+        QTest.qWait(80)
+        tree = self.win.doc.dump_dict()["signal"]
+        self.assertEqual(tree[1][0], "G")
+        self.assertEqual([item["name"] for item in tree[1][1:]], ["a", "b", "c"])
+
+        # Drag "a" (row 1, top of "G") up into lower half of "clk" (row 0) -> exits top of "G".
+        row0 = self.canvas._layout.rows[0]
+        row1 = self.canvas._layout.rows[1]
+        start_a = QPoint(15, int(row1.slot_top + 12))
+        drop_out_top = QPoint(15, int(row0.slot_top + self.canvas._layout.row_height * 0.8))
+        QTest.mousePress(self.canvas, Qt.LeftButton, Qt.NoModifier, start_a)
+        QTest.mouseMove(self.canvas, drop_out_top)
+        QTest.qWait(30)
+        self.assertEqual(self.canvas._drag.target_depth, 0)
+        self.assertEqual(self.canvas._drag.line_x, 0.0)
+        QTest.mouseRelease(self.canvas, Qt.LeftButton, Qt.NoModifier, drop_out_top)
+        QTest.qWait(80)
+        tree = self.win.doc.dump_dict()["signal"]
+        self.assertEqual(tree[0]["name"], "clk")
+        self.assertEqual(tree[1]["name"], "a")
+        self.assertEqual(tree[2][0], "G")
+        self.assertEqual([item["name"] for item in tree[2][1:]], ["b", "c"])
+
+    def test_drag_out_of_top_group_at_row_zero(self):
+        self._load(
+            {
+                "signal": [
+                    ["Top", {"name": "a", "wave": "01.."}, {"name": "b", "wave": "10.."}],
+                ]
+            }
+        )
+        row0 = self.canvas._layout.rows[0]
+        start_a = QPoint(15, int(row0.slot_top + 12))
+        drop_above = QPoint(15, max(0, int(self.canvas._layout.rows_top - 6)))
+        QTest.mousePress(self.canvas, Qt.LeftButton, Qt.NoModifier, start_a)
+        QTest.mouseMove(self.canvas, drop_above)
+        QTest.qWait(30)
+        self.assertEqual(self.canvas._drag.target_depth, 0)
+        QTest.mouseRelease(self.canvas, Qt.LeftButton, Qt.NoModifier, drop_above)
+        QTest.qWait(80)
+        tree = self.win.doc.dump_dict()["signal"]
+        self.assertEqual(tree[0]["name"], "a")
+        self.assertEqual(tree[1][0], "Top")
+        self.assertEqual([item["name"] for item in tree[1][1:]], ["b"])
+
+    def test_png_and_svg_export_embed_and_import_json(self):
+        from WaveDromGen.image_meta import extract_wavejson_from_image
+
+        source = {
+            "signal": [
+                {"name": "时钟_clk", "wave": "p......."},
+                ["分组A", {"name": "data", "wave": "x.==x...", "data": ["头", "尾"]}],
+                {},
+                {"name": "valid", "wave": "01..0..."},
+            ],
+            "head": {"text": "元数据测试"},
+            "config": {"hscale": 2, "skin": "default"},
+        }
+        self._load(source)
+        expected = self.win.doc.dump_dict()
+        png_path = Path(self.tmp.name) / "with_meta.png"
+        svg_path = Path(self.tmp.name) / "with_meta.svg"
+        self.win.export_png_to(str(png_path), embed_json=True)
+        self.win.export_svg_to(str(svg_path), embed_json=True)
+
+        self.assertIsNotNone(extract_wavejson_from_image(png_path))
+        self.assertIsNotNone(extract_wavejson_from_image(svg_path))
+
+        # Import from PNG via open_file -> opens as an untitled tab with exact model.
+        self.win.open_file(str(png_path))
+        QTest.qWait(100)
+        self.assertIsNone(self.win.doc.path)
+        self.assertEqual(self.win.doc.dump_dict(), expected)
+
+        # Import from SVG via import_image -> exact model too.
+        self.assertTrue(self.win.import_image(str(svg_path)))
+        QTest.qWait(100)
+        self.assertIsNone(self.win.doc.path)
+        self.assertEqual(self.win.doc.dump_dict(), expected)
+
+        # Exporting with embed_json=False writes no WaveJSON metadata.
+        plain_png = Path(self.tmp.name) / "plain.png"
+        plain_svg = Path(self.tmp.name) / "plain.svg"
+        self.win.export_png_to(str(plain_png), embed_json=False)
+        self.win.export_svg_to(str(plain_svg), embed_json=False)
+        self.assertIsNone(extract_wavejson_from_image(plain_png))
+        self.assertIsNone(extract_wavejson_from_image(plain_svg))
+
+    def test_accept_drops_and_tab_reorder_sync(self):
+        self.assertTrue(self.win.acceptDrops())
+        self.win.new_document()
+        QTest.qWait(80)
+        self.assertEqual(len(self.win.tabs), 2)
+        first_doc = self.win.tabs[0].doc
+        second_doc = self.win.tabs[1].doc
+        self.win.tab_bar.moveTab(0, 1)
+        QTest.qWait(40)
+        self.assertIs(self.win.tabs[0].doc, second_doc)
+        self.assertIs(self.win.tabs[1].doc, first_doc)
 
 
 if __name__ == "__main__":
